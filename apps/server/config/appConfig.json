@@ -1,0 +1,6 @@
+{
+  "pixelCost": 10000000,
+  "walletCooldownSeconds": 30,
+  "maxPixelsPerBatch": 64
+}
+

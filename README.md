@@ -1,0 +1,96 @@
+# Memeplace Pixel Canvas
+
+A full-stack shared pixel canvas where a Solana token burn grants paint credits. The browser prepares deterministic pixel batches, a Fastify service verifies the wallet signature and on-chain transaction, Redis stores tile buffers, PostgreSQL records batches, and WebSockets broadcast live diffs.
+
+This repository is an experimental devnet-oriented reference implementation, not a hosted service or audited financial product.
+
+## System overview
+
+```text
+Next.js canvas + wallet
+  |-- signed commit + burn transaction --> Solana RPC
+  |-- batch submission ------------------> Fastify API
+                                              |-> verify signature, memo, mint and credits
+                                              |-> PostgreSQL placement history
+                                              |-> Redis tile buffers/rate limits
+                                              +-> WebSocket diffs -> connected canvases
+```
+
+The canvas is split into 100x100-pixel binary tiles inside a 1000x1000 logical board. Shared hashing code makes client/server batch commits reproducible.
+
+## Packages
+
+- `apps/web` - Next.js App Router client, wallet adapter, canvas tools, burn flow, and live diff client.
+- `apps/server` - Fastify API, WebSocket server, transaction verification, Redis tile store, rate limits, and SQL migrations.
+- `packages/shared` - commit hashing, types, and tests.
+- `infra/` - optional Nginx and Prometheus configuration.
+- `scripts/backup/` - optional Postgres/Redis backup helpers; review and configure before use.
+
+## Local setup
+
+Requirements: Node.js 20+, pnpm through Corepack, Docker with Compose, and a Solana devnet mint you control.
+
+```bash
+corepack enable
+pnpm install
+copy .env.example .env
+copy apps\server\.env.example apps\server\.env
+copy apps\web\.env.example apps\web\.env.local
+pnpm infra:up
+pnpm migrate
+pnpm dev:all
+```
+
+The web app defaults to `http://localhost:3000`; the API defaults to `http://localhost:3001`. Set one strong local Postgres password in `.env`, put its URL-encoded form in `apps/server/.env`, and replace both mint placeholders with the same devnet mint before testing the burn flow.
+
+Useful commands:
+
+```bash
+pnpm build
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm infra:logs
+```
+
+## Environment variables
+
+Server:
+
+- `RPC_URL`, `MEME_MINT`
+- `REDIS_URL`, `DATABASE_URL`
+- `PORT`, `SEASON_LABEL`, `WS_ALLOWED_ORIGINS`
+
+Web:
+
+- `NEXT_PUBLIC_RPC_URL`
+- `NEXT_PUBLIC_API_BASE`, `NEXT_PUBLIC_SOCKET_URL`
+- `NEXT_PUBLIC_MEME_MINT`, `NEXT_PUBLIC_PIXEL_COST`
+- `NEXT_PUBLIC_MAINTENANCE_MODE`
+
+Environment files are ignored. The examples contain local/devnet placeholders only.
+
+## Security model and limitations
+
+The server verifies a detached wallet signature over the commit reference, retrieves the Solana transaction, checks its memo, associates the configured mint with balance changes, and calculates credits. This is security-sensitive code and has **not** been independently audited. Before exposing it publicly:
+
+- use devnet and disposable test assets first;
+- validate burn instructions, account ownership, finality, replay protection, integer ranges, and failure recovery against adversarial fixtures;
+- lock down WebSocket origins, rate limits, Redis/Postgres access, proxy headers, and secrets;
+- review the fallback instruction parser and do not assume every token program or transaction shape is handled;
+- add authentication/authorization for administrative and operational endpoints;
+- run dependency, container, and infrastructure security scans.
+
+On-chain transactions are irreversible and incur fees. Never test with money or tokens you cannot lose. Public RPCs, wallet adapters, and browsers can reveal addresses and activity.
+
+The repository history was sanitized before publication: a committed runtime tile buffer was removed from all rewritten commits, and environment files were never added to the public tree.
+
+At the 2026-08-12 publication-prep snapshot, `pnpm audit --prod` reports one high-severity `bigint-buffer` advisory (`GHSA-3gc7-fjrx-p6mg`) and two moderate `uuid` paths for one advisory (`GHSA-w5hq-g745-h8pq`). They are transitive dependencies of the legacy Solana SDK/wallet stack, not direct dependencies or direct API calls in this project. The former has no patched package release; removing both safely requires an upstream SDK migration. Re-run the audit and review the migration status before deployment.
+
+## Operations
+
+The production Compose, Nginx, Prometheus, and backup files are examples that require site-specific secrets, TLS, retention, alert routing, access controls, and restore testing. Do not deploy them unchanged. Generated tile files, local backups, dependencies, builds, and environment files are ignored.
+
+## License
+
+Original source is MIT licensed. Solana, Next.js, Fastify, Redis, PostgreSQL, wallet adapters, container images, and other dependencies retain their upstream terms.
